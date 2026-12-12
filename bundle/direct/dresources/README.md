@@ -47,7 +47,7 @@ A create request can fail with a timeout or a 5xx after the backend applied it. 
  - If the create request takes an idempotency token, mint it once in DoCreate and send the request through `repeatTokenCreate` (create_token.go), which repeats it with the same token; the backend answers a repeat with what the first request created.
  - If the bundle chooses the name and the API keeps it unique, call `recoverCreate` (create_recovery.go) on the error. It looks the resource up by name, uses it if it was created after the first request (the read response must carry a create time), and repeats the request while the resource is missing.
 
-`TestCreateRecoveryCoverage` (create_recovery_coverage_test.go) fails a create request of every resource, with and without the backend applying it. A resource that can do neither, e.g. because the backend assigns its ID, is listed in `createRecoveryOptOut` with the reason.
+`TestCreateRecoveryCoverage` (create_recovery_coverage_test.go) fails a create request of every resource, with and without the backend applying it. Resources that repeat their create with a token are listed in `createRepeatsWithToken`. A resource that can do none of these, e.g. because the backend assigns its ID and the request takes no token, is listed in `createRecoveryOptOut` with the reason.
 
 ## Async APIs: WaitAfterCreate / WaitAfterUpdate
 

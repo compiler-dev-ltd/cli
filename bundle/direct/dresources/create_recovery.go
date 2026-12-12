@@ -146,8 +146,9 @@ func recoverCreate[T, R any](ctx context.Context, rc createRecovery[T, R], creat
 //     (observed on AI Gateway creates, 2026-11). It may come before or after the request was
 //     handled.
 //
-// Recovery looks the resource up before repeating the request, so treating these as uncertain
-// cannot create a duplicate.
+// Neither caller can create a duplicate by treating these as uncertain: recoverCreate looks the
+// resource up before repeating the request, and repeatTokenCreate repeats it with the same
+// idempotency token, which the backend answers with what the first request created.
 func isUncertainCreateError(ctx context.Context, err error) bool {
 	if retry.IsTransient(ctx, err) {
 		return true
