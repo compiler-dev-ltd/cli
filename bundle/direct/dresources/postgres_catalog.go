@@ -145,7 +145,7 @@ func (r *ResourcePostgresCatalog) recoverFailedCreate(ctx context.Context, req p
 			return r.client.Postgres.GetCatalog(ctx, postgres.GetCatalogRequest{Name: name})
 		},
 		createTime:      func(found *postgres.Catalog) (time.Time, bool) { return sdkTime(found.CreateTime) },
-		alreadyExists:   isPostgresAlreadyExists,
+		alreadyExists:   isAlreadyExistsOrBadRequest,
 		createdByCaller: nil,
 		use: func(_ context.Context, found *postgres.Catalog) (*PostgresCatalogRemote, error) {
 			return makePostgresCatalogRemote(found), nil
