@@ -57,7 +57,7 @@ preview what would change without downloading.
 The command exits with code 1 when every update or check it attempts fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runUpdate(cmd.Context(), f)
+			return runUpdate(cmd.Context(), f, updatePolicy{})
 		},
 	}
 
@@ -78,19 +78,35 @@ type updateFlags struct {
 	check, force, noNew, noPrune bool
 	skills, scope                string
 	project, global              bool
-	// keepModified is not a flag: auto-install sets it (see
-	// installer.UpdateOptions.KeepModified). It also keeps the raw skills of
-	// agents that have, or could get, the plugin, and refuses a downgrade
-	// (installer.UpdateOptions.NoDowngrade). It runs no agent CLI, so the
-	// recorded plugins are not updated: the run has to fit installTimeout,
-	// and one plugin update alone can take longer. The login question says
-	// so, and points to `databricks aitools update` (see consentCard).
-	keepModified bool
+}
+
+// updatePolicy restricts what runUpdate may change beyond CLI flags. The zero
+// value is the manual `databricks aitools update` policy (updates plugins,
+// migrates/cleans up legacy raw skills, overwrites modified skills, and allows
+// configured downgrades). Automatic updates keep user-modified skills
+// (installer.UpdateOptions.KeepModified), refuse downgrades
+// (installer.UpdateOptions.NoDowngrade), and skip agent CLIs (no plugin updates
+// or legacy migrations) so the run fits installTimeout. The login question says
+// so, and points to `databricks aitools update` (see consentCard).
+type updatePolicy struct {
+	keepModified  bool
+	noDowngrade   bool
+	skipPlugins   bool
+	skipMigration bool
+}
+
+func autoUpdatePolicy() updatePolicy {
+	return updatePolicy{
+		keepModified:  true,
+		noDowngrade:   true,
+		skipPlugins:   true,
+		skipMigration: true,
+	}
 }
 
 // runUpdate is the body of `databricks aitools update`. Auto-install runs it
-// too, to update an existing installation.
-func runUpdate(ctx context.Context, f updateFlags) error {
+// too, to update an existing installation under autoUpdatePolicy.
+func runUpdate(ctx context.Context, f updateFlags, policy updatePolicy) error {
 	// Auto-install runs this outside an aitools command, so it sets up the
 	// lookup memo itself.
 	ctx = skills.WithLatestReleaseMemo(ctx)
@@ -164,7 +180,7 @@ func runUpdate(ctx context.Context, f updateFlags) error {
 		// it needs no release.
 		var rel installer.Release
 		var refErr error
-		if !f.keepModified {
+		if !policy.skipPlugins || !policy.skipMigration {
 			rel, refErr = updateResolveReleaseFn(ctx, scope)
 		}
 		ref := rel.Ref
@@ -173,17 +189,17 @@ func runUpdate(ctx context.Context, f updateFlags) error {
 			ref = ""
 		}
 
-		if f.check && refErr == nil && state != nil && len(state.Plugins) > 0 {
+		if f.check && !policy.skipPlugins && refErr == nil && state != nil && len(state.Plugins) > 0 {
 			printPluginCheckResults(ctx, scope, state, installer.DisplaySkillsVersion(ref))
 			updatedAnything = true
 		}
 
-		// With keepModified (auto-install), raw skills are not migrated to
-		// the plugin: the migration removes them without checking whether
+		// Without legacy migration (auto-install), raw skills are not migrated
+		// to the plugin: the migration removes them without checking whether
 		// the user modified them, and the agent would load the plugin's
 		// copies instead.
 		var migrationCandidates []pluginMigrationCandidate
-		if !f.keepModified {
+		if !policy.skipMigration {
 			migrationCandidates, err = pluginMigrationCandidatesForScope(ctx, scope, state)
 			if err != nil {
 				return err
@@ -195,14 +211,14 @@ func runUpdate(ctx context.Context, f updateFlags) error {
 
 		// Without a ref the recorded plugins are skipped (with --check,
 		// not checked).
-		if refErr != nil && state != nil && hasKnownPluginRecord(state) {
+		if !policy.skipPlugins && refErr != nil && state != nil && hasKnownPluginRecord(state) {
 			firstAttemptErr = cmp.Or(firstAttemptErr, refErr)
 			firstErr = cmp.Or(firstErr, refErr)
 		}
 
 		// Update plugin agents through their own CLI (check mode and
 		// auto-install skip this).
-		if !f.check && !f.keepModified && refErr == nil {
+		if !f.check && !policy.skipPlugins && refErr == nil {
 			pluginUpdates, err := updatePluginsFn(ctx, scope, ref)
 			if err != nil {
 				return err
@@ -218,7 +234,8 @@ func runUpdate(ctx context.Context, f updateFlags) error {
 				updatedAnything = true
 				cmdio.LogString(ctx, fmt.Sprintf("  %s  databricks plugin %s", pu.Agent, versionToken(pu.Version)))
 			}
-
+		}
+		if !f.check && !policy.skipMigration && refErr == nil {
 			migrated, err := migrateLegacyRawSkillsToPlugins(ctx, scope, ref, migrationCandidates)
 			if err != nil {
 				return err
@@ -243,8 +260,8 @@ func runUpdate(ctx context.Context, f updateFlags) error {
 				NoPrune: f.noPrune,
 				Scope:   scope,
 
-				KeepModified: f.keepModified,
-				NoDowngrade:  f.keepModified,
+				KeepModified: policy.keepModified,
+				NoDowngrade:  policy.noDowngrade,
 			}
 			opts.Skills = skillNames
 
@@ -270,7 +287,7 @@ func runUpdate(ctx context.Context, f updateFlags) error {
 			// plugin would show every skill twice, so remove them as
 			// install does when it keeps the plugin. Auto-install leaves
 			// them, as it does not migrate them either.
-			if !f.check && !f.keepModified {
+			if !f.check && !policy.skipMigration {
 				for _, a := range manifestPlugins {
 					if err := updateCleanupLegacyFn(ctx, a, scope); err != nil {
 						log.Debugf(ctx, "Legacy skill cleanup for %s failed: %v", a.DisplayName, err)
