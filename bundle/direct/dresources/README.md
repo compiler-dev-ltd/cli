@@ -41,9 +41,10 @@ If a resource has fields that must not be sent in updates (deploy-only, lifecycl
 
 ## Failed create requests: recoverCreate and retrySafe
 
-A create request can fail with a timeout or a 5xx after the backend applied it. Repeating it then fails with "already exists", or creates a second resource when the backend assigns the ID. Each DoCreate handles this in one of two ways:
+A create request can fail with a timeout or a 5xx after the backend applied it. Repeating it then fails with "already exists", or creates a second resource when the backend assigns the ID. Each DoCreate handles this in one of three ways:
 
  - If the create is idempotent (a PUT, or setting the desired value), return the error wrapped with `retrySafe(err)`; the framework repeats the request on transient errors.
+ - If the create request takes an idempotency token, mint it once in DoCreate and send the request through `repeatTokenCreate` (create_token.go), which repeats it with the same token; the backend answers a repeat with what the first request created.
  - If the bundle chooses the name and the API keeps it unique, call `recoverCreate` (create_recovery.go) on the error. It looks the resource up by name, uses it if it was created after the first request (the read response must carry a create time), and repeats the request while the resource is missing.
 
 `TestCreateRecoveryCoverage` (create_recovery_coverage_test.go) fails a create request of every resource, with and without the backend applying it. A resource that can do neither, e.g. because the backend assigns its ID, is listed in `createRecoveryOptOut` with the reason.
