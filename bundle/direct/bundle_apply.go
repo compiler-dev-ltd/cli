@@ -194,7 +194,10 @@ func (b *DeploymentBundle) Apply(ctx context.Context, client *databricks.Workspa
 			// A skipped node changes nothing. Its dependents read the remote state planning made, without
 			// another request; for a field it lacks, they read the configured value (see resolveSkippedReferences).
 			b.RemoteStateCache.Store(resourceKey, entry.RemoteState)
-			b.resolveSkippedReferences(ctx, resourceKey)
+			if err := b.resolveSkippedReferences(ctx, resourceKey); err != nil {
+				logdiag.LogError(ctx, fmt.Errorf("%s: %w", errorPrefix, err))
+				return false
+			}
 			return true
 		}
 
@@ -300,28 +303,41 @@ func (b *DeploymentBundle) LookupReferencePostDeploy(ctx context.Context, path *
 // point at are deployed, so a dependent reading a field the node's remote state lacks gets the configured
 // value (see LookupReferencePostDeploy), as it does at plan time once the reference resolves. A reference
 // that cannot be resolved is left: the node is not deployed, and a dependent that needs it reports it.
-func (b *DeploymentBundle) resolveSkippedReferences(ctx context.Context, resourceKey string) {
+func (b *DeploymentBundle) resolveSkippedReferences(ctx context.Context, resourceKey string) error {
 	sv, ok := b.StateCache.Load(resourceKey)
 	if !ok {
-		return
+		return nil
 	}
+	// ResolveRef substitutes a reference in every field that holds it, so each is resolved once.
+	seen := make(map[string]bool)
 	for _, refString := range sv.Refs {
 		refs, ok := dynvar.NewRef(dyn.V(refString))
 		if !ok {
 			continue
 		}
 		for _, pathString := range refs.References() {
+			ref := "${" + pathString + "}"
+			if seen[ref] {
+				continue
+			}
+			seen[ref] = true
 			targetPath, err := structpath.ParsePath(pathString)
 			if err != nil {
+				log.Debugf(ctx, "%s: cannot parse reference %s: %s", resourceKey, ref, err)
 				continue
 			}
 			value, err := b.LookupReferencePostDeploy(ctx, targetPath)
 			if err != nil {
+				// A dependent that reads the field this reference feeds reports it unresolved.
+				log.Debugf(ctx, "%s: cannot resolve %s: %s", resourceKey, ref, err)
 				continue
 			}
-			_ = sv.ResolveRef("${"+pathString+"}", value)
+			if err := sv.ResolveRef(ref, value); err != nil {
+				return fmt.Errorf("cannot resolve %s: %w", ref, err)
+			}
 		}
 	}
+	return nil
 }
 
 func jsonDump(obj any) string {

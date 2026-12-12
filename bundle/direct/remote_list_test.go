@@ -7,6 +7,7 @@ import (
 	"github.com/databricks/cli/bundle/direct/dresources"
 	"github.com/databricks/cli/libs/structs/structpath"
 	"github.com/databricks/cli/libs/structs/structvar"
+	"github.com/databricks/databricks-sdk-go/service/jobs"
 	"github.com/databricks/databricks-sdk-go/service/ml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,4 +79,48 @@ func TestLookupReferencePostDeploy_UnconfiguredEmptyTag(t *testing.T) {
 	value, err := b.LookupReferencePostDeploy(t.Context(), structpath.MustParsePath(experimentKey+".tags[1].value"))
 	require.NoError(t, err)
 	assert.Empty(t, value)
+}
+
+// A Terraform-style reference puts [0] on a struct (git_source[0].branch); the origin is recorded under the
+// DABs path, which has none.
+func TestRemoteOriginOf_TerraformStructIndex(t *testing.T) {
+	b := &DeploymentBundle{}
+	b.StateCache.Store("resources.jobs.j", structvar.NewStructVar(&jobs.JobSettings{GitSource: &jobs.GitSource{}}, nil))
+	b.remoteOverConfigured.Store("resources.jobs.j.git_source.git_branch", remoteOrigin{target: experimentKey})
+	b.StateCache.Store(experimentKey, structvar.NewStructVar(&ml.CreateExperiment{Tags: []ml.ExperimentTag{{Key: "owner"}}}, nil))
+	b.remoteOverConfigured.Store(experimentKey+".tags[0].value", remoteOrigin{target: experimentKey})
+
+	origin, ok := b.remoteOriginOf(structpath.MustParsePath("resources.jobs.j.git_source[0].branch"))
+	require.True(t, ok)
+	assert.Equal(t, experimentKey, origin.target)
+
+	// An index into a list is kept.
+	_, ok = b.remoteOriginOf(structpath.MustParsePath(experimentKey + ".tags[0].value"))
+	assert.True(t, ok)
+}
+
+// A reference that cannot be set on the skipped resource's field is an error, not silently dropped.
+func TestResolveSkippedReferences_ResolveRefError(t *testing.T) {
+	b := bundleWithExperiment(t, deployplan.Skip, &ml.CreateExperiment{Name: "x"}, nil)
+	b.RemoteStateCache.Store(experimentKey, &ml.Experiment{Name: "not-a-number"})
+	ref := "${" + experimentKey + ".name}"
+	b.StateCache.Store("resources.jobs.j", structvar.NewStructVar(&jobs.JobSettings{}, map[string]string{"max_concurrent_runs": ref}))
+
+	err := b.resolveSkippedReferences(t.Context(), "resources.jobs.j")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ref)
+}
+
+// A reference held by two fields is resolved once.
+func TestResolveSkippedReferences_SharedReference(t *testing.T) {
+	b := bundleWithExperiment(t, deployplan.Skip, &ml.CreateExperiment{Name: "x"}, nil)
+	b.RemoteStateCache.Store(experimentKey, &ml.Experiment{Name: "remote"})
+	ref := "${" + experimentKey + ".name}"
+	b.StateCache.Store("resources.jobs.j", structvar.NewStructVar(&jobs.JobSettings{}, map[string]string{"name": ref, "description": "d-" + ref}))
+
+	require.NoError(t, b.resolveSkippedReferences(t.Context(), "resources.jobs.j"))
+	sv, _ := b.StateCache.Load("resources.jobs.j")
+	assert.Empty(t, sv.Refs)
+	assert.Equal(t, "remote", sv.Value.(*jobs.JobSettings).Name)
+	assert.Equal(t, "d-remote", sv.Value.(*jobs.JobSettings).Description)
 }

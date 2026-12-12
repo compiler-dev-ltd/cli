@@ -1445,7 +1445,7 @@ func (b *DeploymentBundle) LookupReferencePreDeploy(ctx context.Context, path *s
 			if isIgnored {
 				// Even a remote value equal to the configured one may differ from the value deployed, so every
 				// such read is recorded; RemoteValueRecreates tells which recreates the configuration caused.
-				b.remoteOverConfigured.Store(targetResourceKey+"."+fieldPathS, remoteOrigin{target: targetResourceKey})
+				b.remoteOverConfigured.Store(targetResourceKey+"."+withoutStructIndexes(sv.Value, fieldPath).String(), remoteOrigin{target: targetResourceKey})
 			}
 			return value, nil
 		}
@@ -1610,11 +1610,38 @@ func (b *DeploymentBundle) remoteOriginOf(path *structpath.PathNode) (remoteOrig
 	if err != nil {
 		return remoteOrigin{}, false
 	}
+	if sv, ok := b.StateCache.Load(targetResourceKey); ok {
+		fieldPath = withoutStructIndexes(sv.Value, fieldPath)
+	}
 	origin, ok := b.remoteOverConfigured.Load(targetResourceKey + "." + fieldPath.String())
 	if !ok {
 		return remoteOrigin{}, false
 	}
 	return origin.(remoteOrigin), true
+}
+
+// withoutStructIndexes drops each [0] that a Terraform-style reference puts on a struct (git_source[0].branch),
+// which structaccess reads as a no-op, so the path matches the DABs one the origin is recorded under.
+func withoutStructIndexes(config any, path *structpath.PathNode) *structpath.PathNode {
+	configType := reflect.TypeOf(config)
+	var result *structpath.PathNode
+	for _, node := range path.AsSlice() {
+		if index, ok := node.Index(); ok {
+			if index == 0 {
+				if typ, err := structaccess.TypeAt(configType, result); err == nil && typ.Kind() == reflect.Struct {
+					continue
+				}
+			}
+			result = structpath.NewIndex(result, index)
+		} else if key, value, ok := node.KeyValue(); ok {
+			result = structpath.NewKeyValue(result, key, value)
+		} else if key, ok := node.DotString(); ok {
+			result = structpath.NewDotString(result, key)
+		} else if key, ok := node.BracketString(); ok {
+			result = structpath.NewBracketString(result, key)
+		}
+	}
+	return result
 }
 
 // containsReference reports whether template holds ref other than as an escaped literal ("$${...}").
