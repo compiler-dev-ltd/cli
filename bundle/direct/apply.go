@@ -150,10 +150,9 @@ func (d *DeploymentUnit) Recreate(ctx context.Context, db *dstate.DeploymentStat
 	// MANAGED_BY_PARENT is still disregarded — the subsequent Create with
 	// replace_existing=true will reconfigure the parent-managed resource in
 	// place, matching the Terraform provider's recreate behavior.
-	// DoDelete takes With's context, so that the transport leaves the retries of the delete to
-	// With rather than repeating each attempt itself.
-	_, err = retry.With(ctx, retry.IsTransient, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, d.Adapter.DoDelete(ctx, oldID, oldState)
+	// See Update for the context.
+	_, err = retry.With(ctx, retry.IsTransient, func(context.Context) (struct{}, error) {
+		return struct{}{}, d.Adapter.DoDelete(retry.WithWritesRetried(ctx), oldID, oldState)
 	})
 	if err != nil && !apierr.IsMissing(err) && !isManagedByParent(err) {
 		if !d.deleteConfirmedGone(ctx, oldID) {
@@ -192,10 +191,10 @@ func (d *DeploymentUnit) Update(ctx context.Context, db *dstate.DeploymentState,
 		return fmt.Errorf("internal error: DoUpdate not implemented for resource %s", d.ResourceKey)
 	}
 
-	// DoUpdate takes With's context, so that the transport leaves the retries of the update to
-	// With rather than repeating each attempt itself.
-	remoteState, err := retry.With(ctx, retry.IsTransient, func(ctx context.Context) (any, error) {
-		return d.Adapter.DoUpdate(ctx, id, newState, planEntry)
+	// With repeats the update, so the transport leaves its writes to With; its reads, such as
+	// polling the operation it starts, keep the transport's retries.
+	remoteState, err := retry.With(ctx, retry.IsTransient, func(context.Context) (any, error) {
+		return d.Adapter.DoUpdate(retry.WithWritesRetried(ctx), id, newState, planEntry)
 	})
 	if err != nil {
 		return fmt.Errorf("updating id=%s: %w", id, err)
@@ -251,9 +250,9 @@ func (d *DeploymentUnit) UpdateWithID(ctx context.Context, db *dstate.Deployment
 	var newID string
 	var remoteState any
 	// See Update for the context.
-	_, err = retry.With(ctx, retry.IsTransient, func(ctx context.Context) (struct{}, error) {
+	_, err = retry.With(ctx, retry.IsTransient, func(context.Context) (struct{}, error) {
 		var e error
-		newID, remoteState, e = d.Adapter.DoUpdateWithID(ctx, oldID, newState, planEntry)
+		newID, remoteState, e = d.Adapter.DoUpdateWithID(retry.WithWritesRetried(ctx), oldID, newState, planEntry)
 		return struct{}{}, e
 	})
 	if err != nil {
@@ -388,10 +387,9 @@ func (d *DeploymentUnit) Delete(ctx context.Context, db *dstate.DeploymentState,
 
 	// A failed attempt may have deleted the resource. The retry then usually gets a NotFound,
 	// otherwise the read in deleteConfirmedGone settles it.
-	// DoDelete takes With's context, so that the transport leaves the retries of the delete to
-	// With rather than repeating each attempt itself.
-	_, err = retry.With(ctx, retry.IsTransient, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, d.Adapter.DoDelete(ctx, oldID, oldState)
+	// See Update for the context.
+	_, err = retry.With(ctx, retry.IsTransient, func(context.Context) (struct{}, error) {
+		return struct{}{}, d.Adapter.DoDelete(retry.WithWritesRetried(ctx), oldID, oldState)
 	})
 	if err != nil && !apierr.IsMissing(err) && !isManagedByParent(err) {
 		// Rather than failing delete and requiring user to unbind, we perform unbind automatically there.
@@ -461,8 +459,8 @@ func (d *DeploymentUnit) deleteConfirmedGone(ctx context.Context, id string) boo
 
 func (d *DeploymentUnit) Resize(ctx context.Context, db *dstate.DeploymentState, id string, newState any, entry *deployplan.PlanEntry) error {
 	// See Update for the context.
-	_, err := retry.With(ctx, retry.IsTransient, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, d.Adapter.DoResize(ctx, id, newState, entry)
+	_, err := retry.With(ctx, retry.IsTransient, func(context.Context) (struct{}, error) {
+		return struct{}{}, d.Adapter.DoResize(retry.WithWritesRetried(ctx), id, newState, entry)
 	})
 	if err != nil {
 		return fmt.Errorf("resizing id=%s: %w", id, err)
