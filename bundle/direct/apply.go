@@ -150,7 +150,9 @@ func (d *DeploymentUnit) Recreate(ctx context.Context, db *dstate.DeploymentStat
 	// MANAGED_BY_PARENT is still disregarded — the subsequent Create with
 	// replace_existing=true will reconfigure the parent-managed resource in
 	// place, matching the Terraform provider's recreate behavior.
-	_, err = retry.With(ctx, retry.IsTransient, func(context.Context) (struct{}, error) {
+	// DoDelete takes With's context, so that the transport leaves the retries of the delete to
+	// With rather than repeating each attempt itself.
+	_, err = retry.With(ctx, retry.IsTransient, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, d.Adapter.DoDelete(ctx, oldID, oldState)
 	})
 	if err != nil && !apierr.IsMissing(err) && !isManagedByParent(err) {
@@ -383,7 +385,9 @@ func (d *DeploymentUnit) Delete(ctx context.Context, db *dstate.DeploymentState,
 
 	// A failed attempt may have deleted the resource. The retry then usually gets a NotFound,
 	// otherwise the read in deleteConfirmedGone settles it.
-	_, err = retry.With(ctx, retry.IsTransient, func(context.Context) (struct{}, error) {
+	// DoDelete takes With's context, so that the transport leaves the retries of the delete to
+	// With rather than repeating each attempt itself.
+	_, err = retry.With(ctx, retry.IsTransient, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, d.Adapter.DoDelete(ctx, oldID, oldState)
 	})
 	if err != nil && !apierr.IsMissing(err) && !isManagedByParent(err) {
