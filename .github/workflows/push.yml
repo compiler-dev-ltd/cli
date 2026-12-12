@@ -13,23 +13,15 @@ on:
     # seed the build cache.
     branches:
       - main
-  schedule:
-    - cron: '0 0 * * *' # Runs at 00:00 UTC daily
+  workflow_dispatch:
+  # schedule removed in the compiler.dev speed fork: no nightly runs here.
 
 env:
   GOTESTSUM_FORMAT: github-actions
 
 jobs:
-  cleanups:
-    runs-on:
-      group: databricks-deco-testing-runner-group
-      labels: ubuntu-latest-deco
-    steps:
-      - name: Clean up cache if running on schedule
-        if: ${{ github.event_name == 'schedule' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh cache delete --all --repo databricks/cli || true
+  # cleanups job removed in the compiler.dev speed fork (it only ran on schedule,
+  # and used a Databricks-only runner group).
 
   testmask:
     runs-on: ubuntu-latest
@@ -72,13 +64,13 @@ jobs:
 
   test:
     needs:
-      - cleanups
       - testmask
 
     # Only run if the target is in the list of targets from testmask
     if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test') }}
     name: "task test (${{matrix.os.name}}, ${{matrix.deployment.name}})"
-    runs-on: ${{ matrix.os.runner }}
+    # compiler.dev speed fork: Linux x64 on our 8 vCPU runner (was the Databricks protected group).
+    runs-on: compiler-8cpu
 
     defaults:
       run:
@@ -88,28 +80,12 @@ jobs:
       id-token: write
       contents: read
 
-    env:
-      TASK_CONCURRENCY: ${{ matrix.os.name == 'windows' && '1' || '' }}
-
     strategy:
       fail-fast: false
       matrix:
-        # Use separate fields for the OS name and runner configuration.
-        # When combined in a single object, "runs-on" errors with "Unexpected value 'name'".
+        # Windows and macOS cells skipped in this fork (we measure Linux only).
         os:
           - name: linux
-            runner:
-              group: databricks-protected-runner-group-large
-              labels: linux-ubuntu-latest-large
-
-          - name: windows
-            runner:
-              group: databricks-protected-runner-group-large
-              labels: windows-server-latest-large
-
-          - name: macos
-            runner:
-              labels: macos-latest
 
         # Each cell runs the suite once. envfilter picks the variants it covers: the plain
         # cell excludes the deployment-history recording variant (DMS=true), which the
@@ -124,26 +100,30 @@ jobs:
         event:
           - ${{ github.event_name }}
 
-        # Run on Linux only in merge queue to reduce time to merge.
-        exclude:
-          - event: merge_group
-            os:
-              name: windows
-          - event: merge_group
-            os:
-              name: macos
 
     steps:
       - name: Checkout repository and submodules
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup build environment
-        uses: ./.github/actions/setup-build-environment
+      # Inlined from .github/actions/setup-build-environment, minus setup-jfrog
+      # (its OIDC token exchange is Databricks-only) and the ruff install (lint only).
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          cache-key: test-${{ matrix.deployment.name }}
-          # Coverage runs (below) build with -cover, so a cache they saved would lack the
-          # plain objects every other Linux run needs; the nightly run saves it instead.
-          save-cache: ${{ !(matrix.os.name == 'linux' && github.event_name == 'push') }}
+          go-version-file: go.mod
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.8.9"
+
+      - name: Install Python versions for tests
+        run: go tool -modfile=tools/task/go.mod task install-pythons
 
       # Make origin/main available with enough history for `git diff --merge-base
       # origin/main`, which the acceptance subset selector uses to always run the
@@ -166,7 +146,8 @@ jobs:
       # does not see them. The PR's head commit is there after the fetch above.
       - name: Decide whether to collect coverage
         id: cover
-        if: ${{ matrix.os.name == 'linux' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+        # Off in this fork: coverage feeds Databricks' dashboard and only adds time.
+        if: ${{ false }}
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -255,11 +236,11 @@ jobs:
 
   test-exp-aitools:
     needs:
-      - cleanups
       - testmask
 
     # Only run if the target is in the list of targets from testmask
-    if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test-exp-aitools') }}
+    # Skipped in this fork: Databricks-only runner group / cloud or workspace access.
+    if: ${{ false }}
     name: "task test-exp-aitools (${{matrix.os.name}})"
     runs-on: ${{ matrix.os.runner }}
 
@@ -305,11 +286,11 @@ jobs:
 
   test-exp-ssh:
     needs:
-      - cleanups
       - testmask
 
     # Only run if the target is in the list of targets from testmask
-    if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test-exp-ssh') }}
+    # Skipped in this fork: Databricks-only runner group / cloud or workspace access.
+    if: ${{ false }}
     name: "task test-exp-ssh (${{matrix.os.name}})"
     runs-on: ${{ matrix.os.runner }}
 
@@ -364,11 +345,11 @@ jobs:
 
   test-pipelines:
     needs:
-      - cleanups
       - testmask
 
     # Only run if the target is in the list of targets from testmask
-    if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test-pipelines') }}
+    # Skipped in this fork: Databricks-only runner group / cloud or workspace access.
+    if: ${{ false }}
     name: "task test-pipelines (${{matrix.os.name}})"
     runs-on: ${{ matrix.os.runner }}
 
@@ -416,11 +397,11 @@ jobs:
 
   test-sandbox:
     needs:
-      - cleanups
       - testmask
 
     # Only run if the target is in the list of targets from testmask
-    if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test-sandbox') }}
+    # Skipped in this fork: Databricks-only runner group / cloud or workspace access.
+    if: ${{ false }}
     name: "task test-sandbox (${{matrix.os.name}})"
     runs-on: ${{ matrix.os.runner }}
 
@@ -496,7 +477,8 @@ jobs:
           echo "All tests passed ✅"
 
   validate-generated:
-    needs: cleanups
+    # Skipped in this fork: its setup uses Databricks' JFrog OIDC exchange.
+    if: ${{ false }}
     runs-on: ubuntu-latest
 
     # Required by setup-jfrog (GOPROXY exchange) inside setup-build-environment.
@@ -547,9 +529,8 @@ jobs:
     needs:
       - testmask
 
-    if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]') ||
-      (github.event_name == 'merge_group')
+    # Skipped in this fork: needs Databricks secrets and runner groups.
+    if: ${{ false }}
 
     runs-on:
       group: databricks-deco-testing-runner-group
@@ -629,9 +610,8 @@ jobs:
     needs:
       - testmask
 
-    if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]' && (contains(fromJSON(needs.testmask.outputs.targets), 'test') || contains(fromJSON(needs.testmask.outputs.targets), 'test-exp-ssh'))) ||
-      (github.event_name == 'push')
+    # Skipped in this fork: dispatches to Databricks' private repos with their secrets.
+    if: ${{ false }}
 
     runs-on:
       group: databricks-release-runner-group-emu-access
@@ -686,9 +666,8 @@ jobs:
   # so we use the built-in GITHUB_TOKEN to mark the required "Integration
   # Tests" check as passed.
   integration-trigger-dependabot:
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.actor == 'dependabot[bot]'
+    # Skipped in this fork (Databricks check-run bot; not needed for speed runs).
+    if: ${{ false }}
 
     runs-on:
       group: databricks-deco-testing-runner-group
