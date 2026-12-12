@@ -7,6 +7,7 @@ import (
 	"github.com/databricks/cli/bundle/direct/dresources"
 	"github.com/databricks/cli/libs/structs/structpath"
 	"github.com/databricks/cli/libs/structs/structvar"
+	"github.com/databricks/databricks-sdk-go/service/catalog"
 	"github.com/databricks/databricks-sdk-go/service/jobs"
 	"github.com/databricks/databricks-sdk-go/service/ml"
 	"github.com/stretchr/testify/assert"
@@ -97,6 +98,19 @@ func TestRemoteOriginOf_TerraformStructIndex(t *testing.T) {
 	// An index into a list is kept.
 	_, ok = b.remoteOriginOf(structpath.MustParsePath(experimentKey + ".tags[0].value"))
 	assert.True(t, ok)
+}
+
+// An index into a struct's EmbeddedSlice (grants, permissions) is a list index and is kept.
+func TestRemoteOriginOf_EmbeddedSliceIndex(t *testing.T) {
+	const grantsKey = "resources.schemas.s.grants"
+	b := &DeploymentBundle{}
+	b.StateCache.Store(grantsKey, structvar.NewStructVar(&dresources.GrantsState{EmbeddedSlice: []catalog.PrivilegeAssignment{{Principal: "p"}}}, nil))
+	// Planning records the origin as the resource key, ".", and the field path.
+	b.remoteOverConfigured.Store(grantsKey+".[0].principal", remoteOrigin{target: experimentKey})
+
+	origin, ok := b.remoteOriginOf(structpath.MustParsePath(grantsKey + "[0].principal"))
+	require.True(t, ok)
+	assert.Equal(t, experimentKey, origin.target)
 }
 
 // A reference that cannot be set on the skipped resource's field is an error, not silently dropped.

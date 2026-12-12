@@ -1620,15 +1620,22 @@ func (b *DeploymentBundle) remoteOriginOf(path *structpath.PathNode) (remoteOrig
 	return origin.(remoteOrigin), true
 }
 
+// hasEmbeddedSlice reports whether a struct is indexed through its EmbeddedSlice field (grants, permissions).
+func hasEmbeddedSlice(t reflect.Type) bool {
+	_, ok := t.FieldByName(structaccess.EmbeddedSliceFieldName)
+	return ok
+}
+
 // withoutStructIndexes drops each [0] that a Terraform-style reference puts on a struct (git_source[0].branch),
-// which structaccess reads as a no-op, so the path matches the DABs one the origin is recorded under.
+// which structaccess reads as a no-op, so the path matches the DABs one the origin is recorded under. An index
+// into a struct's EmbeddedSlice is a list index and is kept.
 func withoutStructIndexes(config any, path *structpath.PathNode) *structpath.PathNode {
 	configType := reflect.TypeOf(config)
 	var result *structpath.PathNode
 	for _, node := range path.AsSlice() {
 		if index, ok := node.Index(); ok {
 			if index == 0 {
-				if typ, err := structaccess.TypeAt(configType, result); err == nil && typ.Kind() == reflect.Struct {
+				if typ, err := structaccess.TypeAt(configType, result); err == nil && typ.Kind() == reflect.Struct && !hasEmbeddedSlice(typ) {
 					continue
 				}
 			}
