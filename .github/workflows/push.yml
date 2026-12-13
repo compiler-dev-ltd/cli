@@ -128,6 +128,11 @@ jobs:
           version: "0.9.1"
           args: "--version"
 
+      # GitHub's Ubuntu image ships openssh-server; the ssh acceptance tests use sshd.
+      # Temporary until the compiler.dev runner image includes it.
+      - name: Install sshd
+        run: command -v sshd >/dev/null || ls /usr/sbin/sshd >/dev/null 2>&1 || (sudo apt-get install -y -qq --no-install-recommends openssh-server >/dev/null && sudo systemctl disable --now ssh >/dev/null 2>&1 || true)
+
       - name: Install Python versions for tests
         run: go tool -modfile=tools/task/go.mod task install-pythons
 
