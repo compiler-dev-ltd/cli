@@ -131,7 +131,13 @@ jobs:
       # GitHub's Ubuntu image ships openssh-server; the ssh acceptance tests use sshd.
       # Temporary until the compiler.dev runner image includes it.
       - name: Install sshd
-        run: command -v sshd >/dev/null || ls /usr/sbin/sshd >/dev/null 2>&1 || (sudo apt-get install -y -qq --no-install-recommends openssh-server >/dev/null && sudo systemctl disable --now ssh >/dev/null 2>&1 || true)
+        run: |
+          if ! command -v sshd >/dev/null && [ ! -x /usr/sbin/sshd ]; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-server
+            sudo systemctl disable --now ssh 2>/dev/null || true
+          fi
+          ls -l /usr/sbin/sshd
 
       - name: Install Python versions for tests
         run: go tool -modfile=tools/task/go.mod task install-pythons
