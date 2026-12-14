@@ -1,29 +1,13 @@
 name: build
 
 on:
-  pull_request:
-    types: [opened, synchronize]
-  merge_group:
-    types: [checks_requested]
-  push:
-    # Always run on push to main. The build cache can only be reused
-    # if it was saved by a run from the repository's default branch.
-    # The run result will be identical to that from the merge queue
-    # because the commit is identical, yet we need to perform it to
-    # seed the build cache.
-    branches:
-      - main
-  schedule:
-    - cron: '0 0 * * *' # Runs at 00:00 UTC daily
-
+  workflow_dispatch:
 env:
   GOTESTSUM_FORMAT: github-actions
 
 jobs:
   cleanups:
-    runs-on:
-      group: databricks-deco-testing-runner-group
-      labels: ubuntu-latest-deco
+    runs-on: compiler-4cpu
     steps:
       - name: Clean up cache if running on schedule
         if: ${{ github.event_name == 'schedule' }}
@@ -32,7 +16,7 @@ jobs:
         run: gh cache delete --all --repo databricks/cli || true
 
   testmask:
-    runs-on: ubuntu-latest
+    runs-on: compiler-4cpu
     outputs:
       targets: ${{ steps.mask1.outputs.targets || steps.mask2.outputs.targets || steps.mask3.outputs.targets }}
     steps:
@@ -78,7 +62,7 @@ jobs:
     # Only run if the target is in the list of targets from testmask
     if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test') }}
     name: "task test (${{matrix.os.name}}, ${{matrix.deployment.name}})"
-    runs-on: ${{ matrix.os.runner }}
+    runs-on: compiler-8cpu
 
     defaults:
       run:
@@ -102,18 +86,6 @@ jobs:
               group: databricks-protected-runner-group-large
               labels: linux-ubuntu-latest-large
 
-          - name: windows
-            runner:
-              group: databricks-protected-runner-group-large
-              labels: windows-server-latest-large
-
-          - name: macos
-            runner:
-              labels: macos-latest
-
-        # Each cell runs the suite once. envfilter picks the variants it covers: the plain
-        # cell excludes the deployment-history recording variant (DMS=true), which the
-        # directdms cell covers, so bundle/test.toml's DMS matrix does not run every test twice.
         deployment:
           - name: "direct"
             envfilter: "DMS="
@@ -125,14 +97,6 @@ jobs:
           - ${{ github.event_name }}
 
         # Run on Linux only in merge queue to reduce time to merge.
-        exclude:
-          - event: merge_group
-            os:
-              name: windows
-          - event: merge_group
-            os:
-              name: macos
-
     steps:
       - name: Checkout repository and submodules
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -261,7 +225,7 @@ jobs:
     # Only run if the target is in the list of targets from testmask
     if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test-exp-aitools') }}
     name: "task test-exp-aitools (${{matrix.os.name}})"
-    runs-on: ${{ matrix.os.runner }}
+    runs-on: compiler-8cpu
 
     defaults:
       run:
@@ -279,16 +243,6 @@ jobs:
             runner:
               group: databricks-protected-runner-group-large
               labels: linux-ubuntu-latest-large
-
-          - name: macos
-            runner:
-              labels: macos-latest
-
-        # The Windows tests are broken; see https://github.com/databricks/cli/pull/4024.
-        # - name: windows
-        #   runner:
-        #     group: databricks-protected-runner-group-large
-        #     labels: windows-server-latest-large
 
     steps:
       - name: Checkout repository and submodules
@@ -311,7 +265,7 @@ jobs:
     # Only run if the target is in the list of targets from testmask
     if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test-exp-ssh') }}
     name: "task test-exp-ssh (${{matrix.os.name}})"
-    runs-on: ${{ matrix.os.runner }}
+    runs-on: compiler-8cpu
 
     defaults:
       run:
@@ -332,15 +286,6 @@ jobs:
             runner:
               group: databricks-protected-runner-group-large
               labels: linux-ubuntu-latest-large
-
-          - name: windows
-            runner:
-              group: databricks-protected-runner-group-large
-              labels: windows-server-latest-large
-
-          - name: macos
-            runner:
-              labels: macos-latest
 
     steps:
       - name: Checkout repository and submodules
@@ -370,7 +315,7 @@ jobs:
     # Only run if the target is in the list of targets from testmask
     if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test-pipelines') }}
     name: "task test-pipelines (${{matrix.os.name}})"
-    runs-on: ${{ matrix.os.runner }}
+    runs-on: compiler-8cpu
 
     defaults:
       run:
@@ -391,15 +336,6 @@ jobs:
             runner:
               group: databricks-protected-runner-group-large
               labels: linux-ubuntu-latest-large
-
-          - name: windows
-            runner:
-              group: databricks-protected-runner-group-large
-              labels: windows-server-latest-large
-
-          - name: macos
-            runner:
-              labels: macos-latest
 
     steps:
       - name: Checkout repository and submodules
@@ -422,7 +358,7 @@ jobs:
     # Only run if the target is in the list of targets from testmask
     if: ${{ contains(fromJSON(needs.testmask.outputs.targets), 'test-sandbox') }}
     name: "task test-sandbox (${{matrix.os.name}})"
-    runs-on: ${{ matrix.os.runner }}
+    runs-on: compiler-8cpu
 
     defaults:
       run:
@@ -443,15 +379,6 @@ jobs:
             runner:
               group: databricks-protected-runner-group-large
               labels: linux-ubuntu-latest-large
-
-          - name: windows
-            runner:
-              group: databricks-protected-runner-group-large
-              labels: windows-server-latest-large
-
-          - name: macos
-            runner:
-              labels: macos-latest
 
     steps:
       - name: Checkout repository and submodules
@@ -485,7 +412,7 @@ jobs:
 
     if: ${{ always() }}
     name: test-result
-    runs-on: ubuntu-latest
+    runs-on: compiler-4cpu
 
     steps:
       - run: |
@@ -497,7 +424,7 @@ jobs:
 
   validate-generated:
     needs: cleanups
-    runs-on: ubuntu-latest
+    runs-on: compiler-4cpu
 
     # Required by setup-jfrog (GOPROXY exchange) inside setup-build-environment.
     permissions:
@@ -543,157 +470,11 @@ jobs:
   # paths on deco runners. The cross-org `gh workflow run` dispatch is split
   # into the sibling `trigger-tests` job so it can run on emu-access runners
   # that are allowlisted in the databricks-eng org.
-  integration-trigger:
-    needs:
-      - testmask
-
-    if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]') ||
-      (github.event_name == 'merge_group')
-
-    runs-on:
-      group: databricks-deco-testing-runner-group
-      labels: ubuntu-latest-deco
-
-    permissions:
-      checks: write
-      contents: read
-
-    # Use the environment only to gate its secrets; skip creating a deployment
-    # object so these runs don't post "deployed to test-trigger-is" items on the
-    # pull request timeline. See:
-    # https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments
-    environment:
-      name: "test-trigger-is"
-      deployment: false
-
-    steps:
-      - name: Generate GitHub App Token (check runs)
-        if: >-
-          (github.event_name == 'merge_group') ||
-          (github.event_name == 'pull_request' && !contains(fromJSON(needs.testmask.outputs.targets), 'test') && !contains(fromJSON(needs.testmask.outputs.targets), 'test-exp-ssh'))
-        id: generate-check-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.DECO_TEST_APPROVAL_APP_ID }}
-          private-key: ${{ secrets.DECO_TEST_APPROVAL_PRIVATE_KEY }}
-          # DECO_TEST_APPROVAL is installed on the databricks org (not databricks-eng).
-          owner: databricks
-          repositories: cli
-
-      # Skip integration tests if the primary "test" target is not triggered by this change.
-      # Use Checks API (not Statuses API) to match the required "Integration Tests" check.
-      - name: Skip integration tests (pull request)
-        if: ${{ github.event_name == 'pull_request' && !contains(fromJSON(needs.testmask.outputs.targets), 'test') && !contains(fromJSON(needs.testmask.outputs.targets), 'test-exp-ssh') }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          github-token: ${{ steps.generate-check-token.outputs.token }}
-          script: |
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: 'Integration Tests',
-              head_sha: '${{ github.event.pull_request.head.sha }}',
-              status: 'completed',
-              conclusion: 'success',
-              output: {
-                title: 'Integration Tests',
-                summary: '⏭️ Skipped (changes do not require integration tests)'
-              }
-            });
-
-      # Auto-approve for merge group since tests already passed on the PR.
-      - name: Auto-approve for merge group
-        if: ${{ github.event_name == 'merge_group' }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          github-token: ${{ steps.generate-check-token.outputs.token }}
-          script: |
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: 'Integration Tests',
-              head_sha: context.sha,
-              status: 'completed',
-              conclusion: 'success',
-              output: {
-                title: 'Integration Tests',
-                summary: '⏭️ Auto-approved for merge queue (tests already passed on PR)'
-              }
-            });
-
-  # Cross-org dispatch to databricks-eng/eng-dev-ecosystem. Must run on an
-  # emu-access runner because the databricks-eng org IP-allowlists only the
-  # release runner group, not deco. See databricks/databricks-sdk-go#1638.
-  trigger-tests:
-    needs:
-      - testmask
-
-    if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]' && (contains(fromJSON(needs.testmask.outputs.targets), 'test') || contains(fromJSON(needs.testmask.outputs.targets), 'test-exp-ssh'))) ||
-      (github.event_name == 'push')
-
-    runs-on:
-      group: databricks-release-runner-group-emu-access
-      labels: linux-ubuntu-latest-emu-access
-
-    permissions:
-      contents: read
-
-    # Use the environment only to gate its secrets; skip creating a deployment
-    # object so these runs don't post "deployed to test-trigger-is" items on the
-    # pull request timeline. See:
-    # https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments
-    environment:
-      name: "test-trigger-is"
-      deployment: false
-
-    steps:
-      - name: Generate GitHub App Token
-        id: generate-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.DECO_WORKFLOW_TRIGGER_APP_ID }}
-          private-key: ${{ secrets.DECO_WORKFLOW_TRIGGER_PRIVATE_KEY }}
-          owner: ${{ secrets.ORG_NAME }}
-          repositories: ${{ secrets.REPO_NAME }}
-
-      - name: Trigger integration tests (pull request)
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
-        run: |-
-          gh workflow run cli-isolated-pr.yml -R ${{ secrets.ORG_NAME }}/${{ secrets.REPO_NAME }} \
-            --ref main \
-            -f pull_request_number=${{ github.event.pull_request.number }} \
-            -f commit_sha=${{ github.event.pull_request.head.sha }}
-
-      # Dispatch the nightly workflow; as a workflow_dispatch event it runs
-      # integration-short (CloudSlow still skips via -short, but the whole acceptance
-      # suite runs against real clouds, unlike the PR task which only runs the
-      # acceptance tests the PR touches).
-      - name: Trigger integration tests (push to main)
-        if: ${{ github.event_name == 'push' }}
-        env:
-          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
-        run: |-
-          gh workflow run cli-isolated-nightly.yml -R ${{ secrets.ORG_NAME }}/${{ secrets.REPO_NAME }} \
-            --ref main \
-            -f commit_sha=${{ github.event.after }}
-
-  # Skip integration tests for dependabot PRs.
-  # Dependabot has no access to the "test-trigger-is" environment secrets,
-  # so we use the built-in GITHUB_TOKEN to mark the required "Integration
-  # Tests" check as passed.
   integration-trigger-dependabot:
     if: >-
-      github.event_name == 'pull_request' &&
-      github.actor == 'dependabot[bot]'
+      true && github.actor == 'dependabot[bot]'
 
-    runs-on:
-      group: databricks-deco-testing-runner-group
-      labels: ubuntu-latest-deco
-
+    runs-on: compiler-4cpu
     permissions:
       checks: write
 
